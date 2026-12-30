@@ -54,6 +54,7 @@ jobs:
             echo "$(brew --prefix python@3.13)/libexec/bin" >> "$GITHUB_PATH"
           fi
           xcodebuild -downloadComponent MetalToolchain || true
+          python3 -m pip install --break-system-packages mako packaging pyyaml
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
