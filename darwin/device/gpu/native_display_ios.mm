@@ -10,6 +10,7 @@
 #import <Metal/Metal.h>
 #import <MetalKit/MetalKit.h>
 #import <UIKit/UIKit.h>
+#import <objc/message.h>
 
 #include <algorithm>
 #include <atomic>
@@ -60,8 +61,14 @@ constexpr std::int64_t resizeSettleNanoseconds =
 [[nodiscard]] CADisplayLink* makeDisplayLink(
     UIWindowScene* scene, id target, SEL selector) noexcept
 {
-    if (@available(iOS 27.0, *))
-        return [scene displayLinkWithTarget:target selector:selector];
+    /* The scene's display link is iOS 27's and an older SDK does not declare
+     * it, so it is sent dynamically where the scene answers it (an iOS 27
+     * device under an older-SDK build keeps the scene's link). */
+    if ([scene respondsToSelector:@selector(displayLinkWithTarget:selector:)]) {
+        using DisplayLinkFn = CADisplayLink* (*)(id, SEL, id, SEL);
+        return reinterpret_cast<DisplayLinkFn>(objc_msgSend)(
+            scene, @selector(displayLinkWithTarget:selector:), target, selector);
+    }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     return [scene.screen displayLinkWithTarget:target selector:selector];

@@ -18,6 +18,7 @@
 #import <AVFAudio/AVFAudio.h>
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
+#import <objc/message.h>
 #if !TARGET_OS_IPHONE
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudio/CoreAudio.h>
@@ -332,11 +333,12 @@ struct Output final {
 [[nodiscard]] bool connectPlayer(AVAudioEngine* engine,
     AVAudioPlayerNode* player, AVAudioFormat* format, NSError** error)
 {
-    if (@available(iOS 27.0, *)) {
-        return [engine connect:player
-                            to:engine.mainMixerNode
-                        format:format
-                         error:error];
+    /* Sent dynamically: an SDK older than iOS 27 does not declare it. */
+    if ([engine respondsToSelector:@selector(connect:to:format:error:)]) {
+        using ConnectFn = BOOL (*)(id, SEL, id, id, id, NSError**);
+        return reinterpret_cast<ConnectFn>(objc_msgSend)(
+            engine, @selector(connect:to:format:error:), player,
+            engine.mainMixerNode, format, error);
     }
     [engine connect:player to:engine.mainMixerNode format:format];
     return true;
@@ -344,8 +346,11 @@ struct Output final {
 
 [[nodiscard]] bool startPlayer(AVAudioPlayerNode* player, NSError** error)
 {
-    if (@available(iOS 27.0, *))
-        return [player playAndReturnError:error];
+    if ([player respondsToSelector:@selector(playAndReturnError:)]) {
+        using PlayFn = BOOL (*)(id, SEL, NSError**);
+        return reinterpret_cast<PlayFn>(objc_msgSend)(
+            player, @selector(playAndReturnError:), error);
+    }
     // `play` reports nothing, and it returns with the player stopped when its
     // engine stopped between the engine's start and this call, as a change of
     // the format or the route does. What counts is that the player plays.
@@ -539,6 +544,7 @@ public:
                           return;
                       flags->signal(flags->configurationChanged);
                     }];
+#if defined(__IPHONE_27_0)
         if (@available(iOS 27.0, *)) {
             /* iOS 27 replaces the interruption notification with two: the
              * session becoming inactive, which also reports the app's own
@@ -585,7 +591,9 @@ public:
                           session::interruptions().ended();
                           flags->report({.resumeRecommended = advised});
                         }];
-        } else {
+        } else
+#endif
+        {
             /* Before iOS 27 the system posts one notification, for an
              * interruption's beginning and its end. The sink resumes on every
              * end it reports, and takes the session back at once only on the

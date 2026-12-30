@@ -315,6 +315,7 @@ void oweRestore() noexcept
                                   object:session
                                    queue:nil
                               usingBlock:retry];
+#if defined(__IPHONE_27_0)
         if (@available(iOS 27.0, *)) {
             (void)[center
                 addObserverForName:
@@ -322,7 +323,9 @@ void oweRestore() noexcept
                             object:session
                              queue:nil
                         usingBlock:retry];
-        } else {
+        } else
+#endif
+        {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
             (void)[center

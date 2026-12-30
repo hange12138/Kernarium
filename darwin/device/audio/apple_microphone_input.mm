@@ -11,6 +11,7 @@
 #import <AVFAudio/AVFAudio.h>
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
+#import <objc/message.h>
 
 #include <chrono>
 #include <functional>
@@ -31,8 +32,12 @@ constexpr AVAudioFrameCount maximumConvertedFrames = 24000;
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 [[nodiscard]] bool connectInput(AVAudioEngine* engine, AVAudioNode* from, AVAudioNode* to,
     AVAudioFormat* format, NSError** error) {
-    if (@available(iOS 27.0, *))
-        return [engine connect:from to:to format:format error:error];
+    /* Sent dynamically: an SDK older than iOS 27 does not declare it. */
+    if ([engine respondsToSelector:@selector(connect:to:format:error:)]) {
+        using ConnectFn = BOOL (*)(id, SEL, id, id, id, NSError**);
+        return reinterpret_cast<ConnectFn>(objc_msgSend)(
+            engine, @selector(connect:to:format:error:), from, to, format, error);
+    }
     [engine connect:from to:to format:format];
     return true;
 }
@@ -197,6 +202,7 @@ public:
     AppleMicrophoneInput() : capture_(MicrophoneActor::make(std::make_unique<AppleSystem>())) {
 #if TARGET_OS_IPHONE
         const std::weak_ptr<MicrophoneActor> weak = capture_;
+#if defined(__IPHONE_27_0)
         if (@available(iOS 27.0, *)) {
             /* iOS 27 replaces the interruption notification with two, which
              * the playback sink observes too: the session becoming inactive,
@@ -230,7 +236,9 @@ public:
                           capture->resume(context.recommendation ==
                               AVAudioSessionResumptionRecommendationShouldResume);
                         }];
-        } else {
+        } else
+#endif
+        {
             /* Before iOS 27 one notification reports an interruption's
              * beginning and its end, and the end carries the system's advice
              * in its options. iOS 27 deprecates it, which a system from iOS 27
