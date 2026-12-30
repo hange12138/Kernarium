@@ -178,7 +178,13 @@ struct RootView: View {
             Group {
                 switch model.phase {
                 case .home:
-                    HomeView(hints: entry.hints)
+                    // The headless form opens on Android's apps; the full
+                    // Home is the fallback the gear button returns to.
+                    if model.headlessDirectLaunch {
+                        DirectLaunchView()
+                    } else {
+                        HomeView(hints: entry.hints)
+                    }
                 case .booting(let kind):
                     BootView(kind: kind)
                         .id(kind)

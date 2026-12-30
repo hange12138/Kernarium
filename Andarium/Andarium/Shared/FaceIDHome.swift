@@ -15,7 +15,8 @@ struct SecuritySection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if model.faceIDRowShown {
+        // The headless form hides the Face ID entry; the switch stays off.
+        if model.faceIDRowShown, !model.headlessDirectLaunch {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(FaceIDWords.sectionTitle).homeSectionHeading()

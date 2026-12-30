@@ -155,6 +155,10 @@ extension AppModel {
     /// The run's Volume channel, made as the bar first needs it. Its words are spoken by
     /// VoiceOver itself as the key's value changes; what it adds is said here.
     func keyBarVolumeChannel() -> KeyBarVolume? {
+        // The headless form's volume is the iPhone's output, not the
+        // guest's media stream: no channel, and the bar's Volume key
+        // presses the side-key actions, which step the system volume.
+        guard !headlessDirectLaunch else { return nil }
         if let channel = session.keyBarVolume { return channel }
         guard let shell = keyBarShell else { return nil }
         let channel = KeyBarVolume { command, limit in try await shell.run(command, limit: limit).text }

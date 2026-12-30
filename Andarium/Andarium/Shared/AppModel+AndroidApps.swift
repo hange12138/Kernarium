@@ -264,6 +264,8 @@ extension AppModel {
     /// A request to open `component`, from an App Intent or Try Again. The
     /// name is the one the request knew (the entity's), else the cache's.
     func requestAndroidApp(_ component: AndroidComponent, label: String? = nil) {
+        // The headless form opens back into the app opened last.
+        if headlessDirectLaunch { lastAndroidAppIdentifier = component.identifier }
         let state = androidApps
         let known = label ?? state.store.catalog()?.app(withID: component.identifier)?.label
             ?? state.store.record(forID: component.identifier)?.label

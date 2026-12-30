@@ -311,6 +311,39 @@ final class AppModel {
     /// The preview's plan after Restore; a device reads it from the files.
     var planAfterRestore: StartPlan?
 
+    // MARK: Headless direct launch and address mode (fork)
+
+    /// The headless form: opening the application goes straight to
+    /// Android's apps and then into one, with no Home and no Android
+    /// desktop in between. On unless the `headlessDirectLaunch` default
+    /// says otherwise, which restores the upstream Home for comparison.
+    var headlessDirectLaunch =
+        UserDefaults.standard.object(forKey: "headlessDirectLaunch") as? Bool ?? true
+    {
+        didSet { UserDefaults.standard.set(headlessDirectLaunch, forKey: "headlessDirectLaunch") }
+    }
+    /// The address-space mode. M1 runs the fewer-addresses tier fixed —
+    /// the tier a free signing identity gets — with the standard tier's
+    /// parameters reserved in `AddressMode` for the settings switch.
+    var addressMode = AddressMode.fewerAddresses
+    /// The parameters the mode in force runs with.
+    var addressModeParameters: AddressMode.Parameters {
+        addressMode.parameters(hasExtendedVirtualAddressing: false)
+    }
+    /// The Android app opened last in the headless form, by component
+    /// identifier, kept across launches so opening goes back to it.
+    var lastAndroidAppIdentifier: String? {
+        get { UserDefaults.standard.string(forKey: "headlessLastAndroidApp") }
+        set { UserDefaults.standard.set(newValue, forKey: "headlessLastAndroidApp") }
+    }
+    /// Whether this process has already sent the headless surface
+    /// suppression for the run in progress.
+    var headlessSurfaceApplied = false
+    /// Whether this process has already auto-started the guest for the
+    /// headless form; a clean power-off back to the app list does not
+    /// start it again unasked.
+    var headlessAutoStarted = false
+
     // App-wide display option, set on the home screen: how densely the guest
     // draws, from one guest pixel to a point to one to each pixel of the
     // screen. The guest's display always follows the window.
@@ -340,8 +373,14 @@ final class AppModel {
     /// none goes to the nearest).
     var resolution: GuestDisplayScale {
         let choices = resolutionChoices
-        return launchScale.map(choices.resolve)
-            ?? displayOptions.scale(memoryLimitBytes: memoryLimitBytes, choices: choices)
+        if let launchScale { return choices.resolve(launchScale) }
+        // The headless form renders at the mode's fraction of native scale
+        // until the person chooses a resolution themselves.
+        if headlessDirectLaunch, chosenScale == nil {
+            return choices.resolve(
+                .factor(screenNativeScale * addressModeParameters.renderScaleFraction))
+        }
+        return displayOptions.scale(memoryLimitBytes: memoryLimitBytes, choices: choices)
     }
     /// The guest's display as the next start lays it out at the choice at
     /// `index` of `resolutionChoices`; nil until the display's size is known.
@@ -1805,7 +1844,10 @@ final class AppModel {
     var asksForHighRefresh: Bool { asksForHighRefresh(displaySize: nextDisplaySize) }
     /// The same for a start whose display size is known: the size it boots at.
     func asksForHighRefresh(displaySize: (width: Int, height: Int)?) -> Bool {
-        HighRefresh.asksAtBoot(
+        // The address mode caps the frame rate: the fewer-addresses tier
+        // never asks for the 120 Hz display.
+        guard addressModeParameters.maximumRefreshHz > 60 else { return false }
+        return HighRefresh.asksAtBoot(
             isOn: highRefreshOn, maximumFramesPerSecond: screenMaximumFramesPerSecond,
             displaySize: displaySize, hostIsMacOrVision: !hostOffersHighRefresh)
     }
@@ -2016,8 +2058,11 @@ final class AppModel {
         #if NO_BACKGROUND_MODES
         BackgroundModeOffer(mediaPassthrough: false, pictureInPicture: false, availability: backgroundModes)
         #else
+        // The headless form offers no picture-in-picture: pause and media
+        // continue are the background modes it keeps.
         BackgroundModeOffer(
-            mediaPassthrough: mediaPassthroughOffered, pictureInPicture: host.supportsPictureInPicture,
+            mediaPassthrough: mediaPassthroughOffered,
+            pictureInPicture: host.supportsPictureInPicture && !headlessDirectLaunch,
             availability: backgroundModes)
         #endif
     }
@@ -3509,6 +3554,10 @@ final class AppModel {
             handPortForwardsToRuntime()
             handLocalDiscoveryToRuntime()
             if let driver, var begun = guest {
+                // The address mode caps the guest RAM this start hands the
+                // runtime; the stored size is the person's and stays.
+                begun.memoryMiB = AddressMode.cappedGuestMemoryMiB(
+                    storedMiB: begun.memoryMiB, parameters: addressModeParameters)
                 // The choices are written before the runtime is handed the
                 // start. A start with root whose write failed begins without
                 // root (the alert says the settings were not saved). While the
@@ -3584,9 +3633,43 @@ final class AppModel {
         // A request to open an Android app that started this boot opens now,
         // and the app list is brought up to date once the guest has settled.
         androidAppsBootFinished(recovery: kind == .recovery)
+        // The headless form quiets Android's own surfaces once it is up.
+        if kind != .recovery { applyHeadlessSurface() }
         // The forwards bound with the network: what each does is read now.
         portForwardingBootFinished()
         if kind != .recovery { adbOverNetworkBootFinished() }
+    }
+
+    /// Sends the headless surface suppression (`HeadlessSurface`) over the
+    /// guest shell, once per run. Failures are logged and never block the
+    /// start: a surface that stays up is a blemish, not a failed boot.
+    func applyHeadlessSurface() {
+        guard headlessDirectLaunch, !headlessSurfaceApplied,
+            let shell = driver?.guestShell
+        else { return }
+        headlessSurfaceApplied = true
+        Task.detached {
+            let failed = await HeadlessSurface.apply(over: shell)
+            if !failed.isEmpty {
+                print("Andarium headless: surface suppression failed for \(failed.joined(separator: ", "))")
+            }
+        }
+    }
+
+    /// The headless form's opening move, once per process: with a guest set
+    /// up and Android stopped, start it; the app list (and the last app,
+    /// once Android is up) is where opening lands, never Home.
+    func headlessAutoStartIfNeeded() {
+        guard headlessDirectLaunch, !headlessAutoStarted, guest != nil,
+            case .home = phase
+        else { return }
+        headlessAutoStarted = true
+        if let identifier = lastAndroidAppIdentifier {
+            // The request starts Android itself and opens the app when it
+            // is ready, through the same path an App Intent takes.
+            if requestAndroidApp(identifier: identifier) { return }
+        }
+        start(.normal)
     }
 
     func powerOff() {
@@ -3604,6 +3687,7 @@ final class AppModel {
     func runEnded(_ end: RunEnd, uptimeSeconds: Int?) {
         runEngine = nil
         runOnJit = nil
+        headlessSurfaceApplied = false
         androidAppsRunEnded()
         abandonOperation()
         // Settings goes with the run's screen and SwiftUI writes nothing back to its flag, which would keep it shut in

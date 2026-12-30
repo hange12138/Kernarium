@@ -114,6 +114,7 @@ nonisolated struct AndroidAppQuery: EnumerableEntityQuery {
 }
 
 /// The system's own request to index the apps again.
+#if KERNARIUM_IOS27_SDK
 @available(iOS 27.0, *)
 extension AndroidAppQuery: IndexedEntityQuery {
     /// The system asks for apps to be indexed again: through the one ordered
@@ -128,6 +129,8 @@ extension AndroidAppQuery: IndexedEntityQuery {
         try await AndroidAppsHub.shared.writer.reindex(nil)
     }
 }
+
+#endif
 
 /// The error a request that names nothing Android could open ends with, and
 /// the one an icon of another virtual machine's app ends with: it names that

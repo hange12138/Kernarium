@@ -80,19 +80,27 @@ struct SessionView: View {
         }
     }
 
-    private var actions: SideKeyActions { Self.actions(of: model) }
+    private var actions: SideKeyActions { Self.actions(of: model, mode: mode) }
 
     /// What the keys do in a run of `model`, on the runtime that drives it at the moment of each press.
-    static func actions(of model: AppModel) -> SideKeyActions {
+    static func actions(of model: AppModel, mode: StartMode = .normal) -> SideKeyActions {
         var runtime: LiveRuntime? { model.driver as? LiveRuntime }
+        // The headless form's volume keys govern the iPhone's output, as
+        // the hardware keys do; the guest's media volume stays at full and
+        // its panel never shows. Recovery keeps the guest's own keys.
+        let volumeIsSystem = model.headlessDirectLaunch && mode != .recovery
         return SideKeyActions(
             power: {
                 model.faceIDPersonAsksAgain()
                 runtime?.press(.power)
             },
             powerHold: { runtime?.hold(.power) },
-            volumeUp: { runtime?.press(.volumeUp) },
-            volumeDown: { runtime?.press(.volumeDown) },
+            volumeUp: {
+                if volumeIsSystem { SystemVolume.step(up: true) } else { runtime?.press(.volumeUp) }
+            },
+            volumeDown: {
+                if volumeIsSystem { SystemVolume.step(up: false) } else { runtime?.press(.volumeDown) }
+            },
             back: { runtime?.press(.back) },
             home: { runtime?.press(.home) },
             settings: { model.sessionSettingsOpen = true },

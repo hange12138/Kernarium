@@ -88,9 +88,11 @@ struct SystemCameraSource: CameraAccessSource {
             .builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera,
             .builtInDualCamera, .builtInDualWideCamera, .builtInTripleCamera,
         ]
+        #if KERNARIUM_IOS27_SDK
         if #available(iOS 27.1, *) {
             types += [.builtInOuterUltraWideCamera, .builtInInnerUltraWideCamera]
         }
+        #endif
         return !AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .front)
             .devices.isEmpty
     }

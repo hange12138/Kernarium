@@ -521,12 +521,17 @@ struct CapabilitiesSection: View {
     /// to switch (an iPad, a Mac and the Simulator have none, and a switch
     /// that could do nothing is not shown), and Clipboard only where the
     /// version and the release offer it (`AppModel.clipboardRowShown`).
-    static func rows(hapticsAvailable: Bool, clipboardOffered: Bool = false) -> [Row] {
+    static func rows(
+        hapticsAvailable: Bool, clipboardOffered: Bool = false, headless: Bool = false
+    ) -> [Row] {
         Row.allCases.filter { row in
             switch row {
             case .haptics: hapticsAvailable
             case .clipboard: clipboardOffered
-            case .location, .microphone, .camera, .localDiscovery: true
+            // The headless form hides the camera and location entries; the
+            // switches themselves stay off and their code stays.
+            case .location, .camera: !headless
+            case .microphone, .localDiscovery: true
             }
         }
     }
@@ -535,7 +540,8 @@ struct CapabilitiesSection: View {
         if model.guest != nil {
             HomeSection(title: "Capabilities") {
                 let rows = Self.rows(
-                    hapticsAvailable: model.hapticsAvailable, clipboardOffered: model.clipboardRowShown)
+                    hapticsAvailable: model.hapticsAvailable, clipboardOffered: model.clipboardRowShown,
+                    headless: model.headlessDirectLaunch)
                 ForEach(Array(rows.enumerated()), id: \.element) { index, row in
                     if index > 0 { RowDivider() }
                     switch row {

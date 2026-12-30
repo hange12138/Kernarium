@@ -34,7 +34,16 @@ FEEDBACK_ADDRESS = $(FEEDBACK_RECEIVER)
 FEEDBACK_ARRANGED_ = NO_FEEDBACK_MAIL
 FEEDBACK_CONDITION = $(FEEDBACK_ARRANGED_$(FEEDBACK_ADDRESS:identifier):default=FEEDBACK_MAIL)
 
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(FEEDBACK_CONDITION) $(FOLLOW_X_CONDITION) $(MAIN_THREAD_WATCH_CONDITION) $(DISTRIBUTION_CONDITIONS)
+// The iOS 27 SDK's new symbols (fold hinge, reserved regions, the audio
+// session's deactivation notifications, and the like) are compiled only
+// where KERNARIUM_IOS27_SDK is set; each site keeps its #available check and
+// its pre-27 path. It is set by default, as an Xcode 27 build expects; a
+// build against an earlier SDK (the macos-26 workflow) clears
+// KERNARIUM_IOS27_SDK_CONDITION on the xcodebuild command line, and the
+// pre-27 paths are what such a build carries.
+KERNARIUM_IOS27_SDK_CONDITION = KERNARIUM_IOS27_SDK
+
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(FEEDBACK_CONDITION) $(FOLLOW_X_CONDITION) $(MAIN_THREAD_WATCH_CONDITION) $(DISTRIBUTION_CONDITIONS) $(KERNARIUM_IOS27_SDK_CONDITION)
 
 // The record of a main thread that stops answering (Live/MainThreadWatch.h),
 // which a bug report carries. MAIN_THREAD_WATCH builds it in and starts it,
