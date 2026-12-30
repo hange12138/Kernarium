@@ -1,0 +1,158 @@
+# Baseline build for the Andarium fork (hange12138/Kernarium).
+name: Build Andarium
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: 'Xcode configuration'
+        type: choice
+        options: [Release, Debug]
+        default: Release
+
+env:
+  GUEST_RELEASE_ID: '20261224-los24-r44'
+  GUEST_RELEASE_DIR: 'lineage24-mainline6.18-4k-20261224-los24-r44'
+  UPSTREAM_REPO: 'imxieyi/Kernarium'
+  UPSTREAM_TAG: 'andarium-1.4'
+  KERNEL_ASSET: 'android-6.18-arm64-4k-20261223-kcrc3-android-arm64.tar.gz'
+  GUEST_ASSET: 'lineage24-mainline6.18-4k-20261224-los24-r44.tar.gz'
+  AOT_ASSET: 'lineage24-mainline6.18-4k-20261224-los24-r44-aot.tar.gz'
+
+jobs:
+  build-andarium:
+    name: Build Andarium (unsigned IPA)
+    runs-on: xcode-27
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain versions
+        run: |
+          set -x
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          cmake --version || true
+          ninja --version || true
+          python3 --version
+          df -h .
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          mkdir -p build-logs
+          for tool in cmake ninja meson pkg-config autoconf automake libtool gettext groff; do
+            command -v "$tool" >/dev/null 2>&1 || brew install "$tool"
+          done
+          if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
+            brew install python@3.13
+            echo "$(brew --prefix python@3.13)/libexec/bin" >> "$GITHUB_PATH"
+          fi
+          xcodebuild -downloadComponent MetalToolchain || true
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Cache dependency sources and prefixes
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/dependency-cache
+            .build/dependencies
+            external/sources
+          key: andarium-deps-${{ hashFiles('dependencies/manifest.tsv', 'dependencies/series.tsv') }}
+          restore-keys: |
+            andarium-deps-
+
+      - name: Prepare and build dependency prefixes
+        run: |
+          set -euo pipefail
+          dependencies/prepare.sh --product apple-gpu-vulkan-experiment 2>&1 | tee build-logs/prepare-gpu.log
+          dependencies/prepare.sh --product ios-network 2>&1 | tee build-logs/prepare-network.log
+          dependencies/build-apple-gpu.sh --platform ios 2>&1 | tee build-logs/build-apple-gpu.log
+          dependencies/build-ios-network.sh --platform ios 2>&1 | tee build-logs/build-ios-network.log
+
+      - name: Cache prebuilt guest release and kernel bundle
+        uses: actions/cache@v4
+        with:
+          path: prebuilt
+          key: andarium-prebuilt-${{ env.GUEST_RELEASE_ID }}
+
+      - name: Download prebuilt kernel, guest release and AOT
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p prebuilt
+          cd prebuilt
+          for asset in "$KERNEL_ASSET" "$GUEST_ASSET" "$AOT_ASSET"; do
+            if [ ! -f "$asset" ]; then
+              gh release download "$UPSTREAM_TAG" --repo "$UPSTREAM_REPO" --pattern "$asset"
+            fi
+          done
+          ls -lh
+          cd ..
+          mkdir -p .build/kernel/artifacts
+          tar -xzf "prebuilt/$KERNEL_ASSET" -C .build/kernel/artifacts
+          mkdir -p prebuilt/extracted
+          tar -xzf "prebuilt/$GUEST_ASSET" -C prebuilt/extracted
+          tar -xzf "prebuilt/$AOT_ASSET" -C prebuilt/extracted
+          ls prebuilt/extracted
+
+      - name: Install accepted guest release
+        run: |
+          set -euo pipefail
+          python3 -B android/lineage-24/tools/install-release.py --source "$GITHUB_WORKSPACE/prebuilt/extracted/$GUEST_RELEASE_DIR" --aot-artifact "$GITHUB_WORKSPACE/prebuilt/extracted/${GUEST_RELEASE_DIR}-aot" 2>&1 | tee build-logs/install-release.log
+
+      - name: Package Android runtime frameworks
+        run: |
+          set -euo pipefail
+          Kernarium/scripts/package-ios-frameworks.sh --runtimes android 2>&1 | tee build-logs/package-frameworks.log
+          ls .build/kernarium-xcframeworks
+
+      - name: Stage guest system image
+        run: |
+          set -euo pipefail
+          python3 -B Andarium/scripts/stage-system-image.py 2>&1 | tee build-logs/stage-system-image.log
+          du -sh .build/andarium-system
+
+      - name: Build Andarium (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild -project Andarium/Andarium.xcodeproj -scheme Andarium -configuration "${{ inputs.configuration }}" -destination 'generic/platform=iOS' -derivedDataPath .build/derived-data CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build 2>&1 | tee build-logs/xcodebuild.log
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=$(find .build/derived-data/Build/Products -maxdepth 2 -name 'Andarium.app' -type d | head -1)
+          test -n "$APP"
+          echo "app: $APP"
+          du -sh "$APP"
+          rm -rf Payload Andarium-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload Andarium-unsigned.ipa
+          ls -lh Andarium-unsigned.ipa
+          shasum -a 256 Andarium-unsigned.ipa > Andarium-unsigned.ipa.sha256
+          cat Andarium-unsigned.ipa.sha256
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Andarium-unsigned.ipa
+          path: |
+            Andarium-unsigned.ipa
+            Andarium-unsigned.ipa.sha256
+          compression-level: 0
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: build-logs/
+          if-no-files-found: ignore
