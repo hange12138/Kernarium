@@ -48,6 +48,21 @@ BACKUP = os.path.join(PROJECT_DIR, "UpstreamProjectJSON", "project.xcproj")
 TARGET = "Andarium"
 PRODUCT_TYPE = "com.apple.product-type.application"
 CONFIGURATIONS = ("Debug", "Release")
+# Target settings whose value is a path relative to the project directory
+# (Andarium/, where Info.plist, the entitlements and the bridging header
+# live under Config/).  The conversion writes them with an explicit
+# $(SRCROOT)/ prefix: a bare relative value is resolved against whatever
+# directory the invoking build happens to use, and a build that misses the
+# setting altogether falls back to Xcode's default
+# $(TARGET_NAME)/Info.plist -- Andarium/Andarium/Info.plist, which does not
+# exist.  The prefixed form names the real file unambiguously.
+PATH_SETTINGS = ("INFOPLIST_FILE", "CODE_SIGN_ENTITLEMENTS",
+                 "SWIFT_OBJC_BRIDGING_HEADER")
+PATH_SETTING_TYPES = {
+    "INFOPLIST_FILE": "text.plist.xml",
+    "CODE_SIGN_ENTITLEMENTS": "text.plist.entitlements",
+    "SWIFT_OBJC_BRIDGING_HEADER": "sourcecode.c.h",
+}
 
 
 def identifier(name):
@@ -175,6 +190,32 @@ def main():
         local_packages.append(package["path"])
     package_products = [item["product-name"]
                         for item in target.get("package-product-members", [])]
+
+    # Every path the conversion writes must name a real file, checked here
+    # so a wrong path fails the conversion step with its name, instead of
+    # surfacing later as an xcodebuild "No such file or directory" against
+    # a path nobody wrote.  The staged guest image and the packaged
+    # frameworks live under ../.build and are made by earlier CI steps, so
+    # they are the one exemption.
+    def require(path, what):
+        if ".build" in path.split("/"):
+            return
+        if not os.path.exists(os.path.normpath(os.path.join(PROJECT_DIR, path))):
+            raise SystemExit("conversion %s does not exist: %s (under %s)"
+                             % (what, path, PROJECT_DIR))
+
+    for path in source_folders:
+        require(path, "source folder")
+    for path, _ in resource_files:
+        require(path, "resource")
+    for name in CONFIGURATIONS:
+        require(config_files[name], "xcconfig")
+    for path in local_packages:
+        require(path, "local package")
+    for key in PATH_SETTINGS:
+        value = target["build-settings"].get(key)
+        if value:
+            require(value, key)
 
     objects = []
     ids = {}
@@ -370,9 +411,19 @@ def main():
     resource_group = group("resources", "Localization", [
         "%s /* %s */" % (ref, os.path.basename(path))
         for ref, (path, _) in zip(resource_refs, resource_files)])
+    # The files PATH_SETTINGS name, as references of their own, so the
+    # project carries the real Info.plist (Config/Info.plist) instead of
+    # leaving Xcode to synthesise its default Andarium/Info.plist.
+    path_setting_refs = []
+    for key in PATH_SETTINGS:
+        value = target["build-settings"].get(key)
+        if value:
+            path_setting_refs.append(
+                "%s /* %s */" % (file_ref(value, value, PATH_SETTING_TYPES[key]),
+                                  os.path.basename(value)))
     config_group = group("config", "Config", [
         "%s /* %s */" % (xcconfig_refs[name], os.path.basename(config_files[name]))
-        for name in CONFIGURATIONS])
+        for name in CONFIGURATIONS] + path_setting_refs)
     framework_group = group("frameworks", "Frameworks", [
         "%s /* %s.xcframework */" % (ref, name)
         for ref, name in zip(framework_refs, embedded_frameworks)])
@@ -414,6 +465,10 @@ def main():
         settings = dict(target_base)
         settings.update(target_configs.get(name, {}))
         settings.setdefault("IPHONEOS_DEPLOYMENT_TARGET", "26.0")
+        for key in PATH_SETTINGS:
+            value = settings.get(key)
+            if value and not value.startswith(("/", "$")):
+                settings[key] = "$(SRCROOT)/" + value
         target_config_ids.append(
             configuration(name, "target", settings, xcconfig_refs[name]))
 

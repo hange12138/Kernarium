@@ -545,8 +545,10 @@ std::vector<Entry> discover()
         // Vision Pro: it is unavailable there and raises), the camera keeps the mounting its sensor states, as a Mac's own
         // do.
         AVCaptureDeviceRotationCoordinator* rotation = [[AVCaptureDeviceRotationCoordinator alloc] initWithDevice:device previewLayer:nil];
-        if (const auto angles = apple::rotationAnglesOf(rotation, {AVCaptureVideoOrientationPortrait, AVCaptureVideoOrientationPortraitUpsideDown,
-                                                                     AVCaptureVideoOrientationLandscapeRight, AVCaptureVideoOrientationLandscapeLeft})) {
+        // The coordinator's iOS 27 call takes the old orientation enum's numbers (portrait, portrait upside
+        // down, landscape right, landscape left); the enum itself is deprecated since iOS 17, so its values
+        // are spelled out here rather than named.
+        if (const auto angles = apple::rotationAnglesOf(rotation, {1, 2, 3, 4})) {
             for (std::size_t index = 0; index < angles->size(); ++index) entry.discovered.coordinatorAngles[index] = angleNumber((*angles)[index]);
             entry.mounting = presentedMountingOf(info.position, (*angles)[0]);
             info.sensorOrientation = entry.mounting.stated;
