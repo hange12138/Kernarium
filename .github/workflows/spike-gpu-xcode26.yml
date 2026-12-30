@@ -1,0 +1,27 @@
+name: Spike GPU stack on Xcode 26
+
+on:
+  workflow_dispatch:
+
+jobs:
+  spike:
+    name: GPU deps on macos-26
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+      - name: Select latest Xcode 26 and show versions
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Install build tools
+        run: |
+          brew install cmake ninja meson || true
+          python3 -m pip install --break-system-packages mako packaging pyyaml meson
+      - name: Prepare apple-gpu dependencies
+        run: dependencies/prepare.sh --product apple-gpu-vulkan-experiment
+      - name: Build apple-gpu prefix (iOS)
+        run: dependencies/build-apple-gpu.sh --platform ios
