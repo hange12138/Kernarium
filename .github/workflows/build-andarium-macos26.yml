@@ -47,6 +47,8 @@ jobs:
             command -v "$tool" >/dev/null 2>&1 || brew install "$tool"
           done
           python3 -m pip install --break-system-packages mako packaging pyyaml
+          brew install libtool autoconf automake || true
+          echo "ACLOCAL_PATH=$(brew --prefix libtool)/share/aclocal:$(brew --prefix)/share/aclocal" >> "$GITHUB_ENV"
           xcodebuild -downloadComponent MetalToolchain || true
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
