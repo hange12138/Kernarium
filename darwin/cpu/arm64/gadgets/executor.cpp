@@ -2293,6 +2293,10 @@ private:
 	/* Slabs come from the cache's own heap, which a cache that ends gives back
 	 * whole. */
 	struct SlabDelete final {
+		SlabDelete() = default;
+		explicit SlabDelete(::uml::memory::DomainHeap *owner) noexcept
+			: heap{owner}
+		{}
 		::uml::memory::DomainHeap *heap{};
 		void operator()(Slab *slab) const noexcept
 		{
@@ -3071,7 +3075,7 @@ private:
 	std::uint64_t lru_tomb_{};
 #endif
 	::uml::memory::DomainHeap slab_heap_;
-	std::array<SlabPointer, slab_count> slabs_;
+	std::array<SlabPointer, slab_count> slabs_{};
 	std::array<std::uint8_t, set_count> next_replacement_{};
 };
 
