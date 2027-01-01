@@ -143,6 +143,10 @@ final class AndariumSceneDelegate: UIResponder, UIWindowSceneDelegate {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     let entry: AppEntry
+    /// Headless boot cover: when it began, and whether the person asked to
+    /// see the boot's own screen (the timeout fallback).
+    @State private var headlessBootBegan = Date()
+    @State private var headlessBootDetail = false
 
     /// What VoiceOver is told as a run begins (`AppModel.announceRunStart`);
     /// other screens speak for themselves from their first element.
@@ -186,14 +190,39 @@ struct RootView: View {
                         HomeView(hints: entry.hints)
                     }
                 case .booting(let kind):
-                    if model.headlessDirectLaunch, kind != .recovery {
+                    if model.headlessDirectLaunch, kind != .recovery,
+                       !headlessBootDetail {
                         // No virtual-machine words: just Android starting.
-                        VStack(spacing: 16) {
-                            ProgressView()
-                            Text("启动安卓…")
+                        // BootView stays mounted underneath — its task is
+                        // what follows the guest and calls finishBoot, so
+                        // replacing it would leave the boot unfinished
+                        // forever. The cover only hides it.
+                        ZStack {
+                            BootView(kind: kind)
+                                .id(kind)
+                                .opacity(0)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                            VStack(spacing: 16) {
+                                ProgressView()
+                                Text("启动安卓…")
+                                // Timeout fallback: a boot that runs long
+                                // offers the boot's own screen, with its
+                                // steps and Stop, instead of spinning
+                                // without end.
+                                TimelineView(.periodic(from: headlessBootBegan, by: 5)) { timeline in
+                                    if timeline.date.timeIntervalSince(headlessBootBegan) > 120 {
+                                        Button("查看启动详情") { headlessBootDetail = true }
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(.systemGroupedBackground))
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(.systemGroupedBackground))
+                        .onAppear {
+                            headlessBootBegan = Date()
+                            headlessBootDetail = false
+                        }
                     } else {
                         BootView(kind: kind)
                             .id(kind)
