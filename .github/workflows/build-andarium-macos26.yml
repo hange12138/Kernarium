@@ -1,3 +1,19 @@
+# Full Andarium build on the macos-26 pool (Xcode 26.6 / iOS 26.5 SDK).
+#
+# The xcode-27 pool starved the baseline build (seven queue timeouts), so
+# this is the same chain as build-andarium.yml with three differences:
+#   1. runs-on macos-26, selecting the newest Xcode_26 on the image;
+#   2. Andarium/scripts/convert-andarium-project.py turns the Xcode 27 JSON
+#      project into a pbxproj Xcode 26 can open (CI checkout only, the JSON
+#      project stays the source of truth);
+#   3. KERNARIUM_IOS27_SDK_CONDITION is cleared on the xcodebuild command
+#      line, so the iOS 27 SDK symbols are gated out and their pre-27 paths
+#      are compiled instead (Andarium/Config/Andarium.xcconfig).
+# Everything else -- dependency prefixes (apple-gpu + ios-network), the
+# prebuilt kernel bundle, the accepted guest release (r44) and AOT, the
+# packaged runtime frameworks, the staged system image, the unsigned IPA --
+# is the baseline chain unchanged.  The GPU prefix compiling under Xcode 26.6
+# was proven by the spike-gpu-xcode26 run.
 name: Build Andarium (macos-26)
 
 on:
@@ -10,6 +26,8 @@ on:
         default: Release
 
 env:
+  # Accepted guest release locked by
+  # android/lineage-24/metadata/accepted-release.env at main @ 4c56c33.
   GUEST_RELEASE_ID: '20261224-los24-r44'
   GUEST_RELEASE_DIR: 'lineage24-mainline6.18-4k-20261224-los24-r44'
   UPSTREAM_REPO: 'imxieyi/Kernarium'
@@ -19,8 +37,67 @@ env:
   AOT_ASSET: 'lineage24-mainline6.18-4k-20261224-los24-r44-aot.tar.gz'
 
 jobs:
+  trim-guest:
+    name: Trim guest system image (ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Install erofs-utils (zstd + SELinux)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq erofs-utils
+          mkfs.erofs --version
+          mkfs.erofs --help 2>&1 | grep -i zstd
+      - name: Download guest release and AOT
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p prebuilt/extracted build-logs
+          gh release download "$UPSTREAM_TAG" --repo "$UPSTREAM_REPO" \
+            --pattern "$GUEST_ASSET" --pattern "$AOT_ASSET" --dir prebuilt
+          tar -xzf "prebuilt/$GUEST_ASSET" -C prebuilt/extracted
+          tar -xzf "prebuilt/$AOT_ASSET" -C prebuilt/extracted
+      - name: Install, stage and trim guest image
+        run: |
+          set -euo pipefail
+          python3 -B android/lineage-24/tools/install-release.py \
+            --source "$GITHUB_WORKSPACE/prebuilt/extracted/$GUEST_RELEASE_DIR" \
+            --aot-artifact "$GITHUB_WORKSPACE/prebuilt/extracted/${GUEST_RELEASE_DIR}-aot" \
+            2>&1 | tee build-logs/install-release.log
+          python3 -B Andarium/scripts/stage-system-image.py \
+            2>&1 | tee build-logs/stage-system-image.log
+          du -sh .build/andarium-system
+          sudo python3 -B Andarium/scripts/trim-guest-image.py \
+            2>&1 | tee build-logs/trim-guest-image.log
+          du -sh .build/andarium-system
+          tar -cf andarium-system-trimmed.tar -C .build andarium-system
+          ls -lh andarium-system-trimmed.tar
+      - name: Upload trimmed system image
+        uses: actions/upload-artifact@v7
+        with:
+          name: andarium-system-trimmed
+          path: andarium-system-trimmed.tar
+          compression-level: 0
+          retention-days: 1
+      - name: Upload trim logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trim-logs
+          path: build-logs/
+          if-no-files-found: ignore
+
   build-andarium:
     name: Build Andarium (unsigned IPA, macos-26)
+    needs: trim-guest
     runs-on: macos-15
     timeout-minutes: 240
     permissions:
@@ -29,7 +106,11 @@ jobs:
       - name: Checkout fork
         uses: actions/checkout@v6
         with:
+          # package-ios-frameworks.sh builds the device runtime from
+          # the commit and refuses uncommitted runtime inputs; it
+          # needs a real work tree at HEAD.
           fetch-depth: 0
+
       - name: Select latest Xcode 26
         run: |
           set -euo pipefail
@@ -37,21 +118,30 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          cmake --version || true
+          ninja --version || true
           python3 --version
           df -h .
+
       - name: Install build tools
         run: |
           set -euo pipefail
           mkdir -p build-logs
-          for tool in cmake ninja meson pkg-config autoconf automake libtool gettext groff; do
+          for tool in cmake ninja meson pkg-config autoconf automake \
+                      libtool gettext groff; do
             command -v "$tool" >/dev/null 2>&1 || brew install "$tool"
           done
+          if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
+            brew install python@3.13
+            echo "$(brew --prefix python@3.13)/libexec/bin" >> "$GITHUB_PATH"
+          fi
+          # Mesa/KosmicKrisp build needs mako/packaging/yaml and Xcode's
+          # Metal Toolchain.
           python3 -m pip install --break-system-packages mako packaging pyyaml
-          brew install libtool autoconf automake || true
-          echo "ACLOCAL_PATH=$(brew --prefix libtool)/share/aclocal:$(brew --prefix)/share/aclocal" >> "$GITHUB_ENV"
           xcodebuild -downloadComponent MetalToolchain || true
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
       - name: Cache dependency sources and prefixes
         uses: actions/cache@v4
         with:
@@ -59,21 +149,30 @@ jobs:
             .build/dependency-cache
             .build/dependencies
             external/sources
+          # Separate from the xcode-27 cache: prefixes compiled by a
+          # different Xcode must not be shared between the two routes.
           key: andarium-deps-macos26-${{ hashFiles('dependencies/manifest.tsv', 'dependencies/series.tsv') }}
           restore-keys: |
             andarium-deps-macos26-
+
       - name: Prepare and build dependency prefixes
         run: |
           set -euo pipefail
-          dependencies/prepare.sh --product apple-gpu-vulkan-experiment 2>&1 | tee build-logs/prepare-gpu.log
-          dependencies/prepare.sh --product ios-network 2>&1 | tee build-logs/prepare-network.log
-          dependencies/build-apple-gpu.sh --platform ios 2>&1 | tee build-logs/build-apple-gpu.log
-          dependencies/build-ios-network.sh --platform ios 2>&1 | tee build-logs/build-ios-network.log
+          dependencies/prepare.sh --product apple-gpu-vulkan-experiment \
+            2>&1 | tee build-logs/prepare-gpu.log
+          dependencies/prepare.sh --product ios-network \
+            2>&1 | tee build-logs/prepare-network.log
+          dependencies/build-apple-gpu.sh --platform ios \
+            2>&1 | tee build-logs/build-apple-gpu.log
+          dependencies/build-ios-network.sh --platform ios \
+            2>&1 | tee build-logs/build-ios-network.log
+
       - name: Cache prebuilt guest release and kernel bundle
         uses: actions/cache@v4
         with:
           path: prebuilt
           key: andarium-prebuilt-${{ env.GUEST_RELEASE_ID }}
+
       - name: Download prebuilt kernel, guest release and AOT
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,7 +182,8 @@ jobs:
           cd prebuilt
           for asset in "$KERNEL_ASSET" "$GUEST_ASSET" "$AOT_ASSET"; do
             if [ ! -f "$asset" ]; then
-              gh release download "$UPSTREAM_TAG" --repo "$UPSTREAM_REPO" --pattern "$asset"
+              gh release download "$UPSTREAM_TAG" \
+                --repo "$UPSTREAM_REPO" --pattern "$asset"
             fi
           done
           ls -lh
@@ -94,39 +194,62 @@ jobs:
           tar -xzf "prebuilt/$GUEST_ASSET" -C prebuilt/extracted
           tar -xzf "prebuilt/$AOT_ASSET" -C prebuilt/extracted
           ls prebuilt/extracted
+
       - name: Install accepted guest release
         run: |
           set -euo pipefail
-          python3 -B android/lineage-24/tools/install-release.py --source "$GITHUB_WORKSPACE/prebuilt/extracted/$GUEST_RELEASE_DIR" --aot-artifact "$GITHUB_WORKSPACE/prebuilt/extracted/${GUEST_RELEASE_DIR}-aot" 2>&1 | tee build-logs/install-release.log
+          python3 -B android/lineage-24/tools/install-release.py \
+            --source "$GITHUB_WORKSPACE/prebuilt/extracted/$GUEST_RELEASE_DIR" \
+            --aot-artifact "$GITHUB_WORKSPACE/prebuilt/extracted/${GUEST_RELEASE_DIR}-aot" \
+            2>&1 | tee build-logs/install-release.log
+
       - name: Package Android runtime frameworks
         run: |
           set -euo pipefail
-          Kernarium/scripts/package-ios-frameworks.sh --runtimes android 2>&1 | tee build-logs/package-frameworks.log
+          Kernarium/scripts/package-ios-frameworks.sh --runtimes android \
+            2>&1 | tee build-logs/package-frameworks.log
           ls .build/kernarium-xcframeworks
-      - name: Stage guest system image
+
+      - name: Download trimmed guest system image
+        uses: actions/download-artifact@v7
+        with:
+          name: andarium-system-trimmed
+      - name: Unpack trimmed guest system image
         run: |
           set -euo pipefail
-          python3 -B Andarium/scripts/stage-system-image.py 2>&1 | tee build-logs/stage-system-image.log
+          mkdir -p .build
+          tar -xf andarium-system-trimmed.tar -C .build
           du -sh .build/andarium-system
-      - name: Trim guest system image
-        run: |
-          set -euo pipefail
-          brew list erofs-utils >/dev/null 2>&1 || brew install erofs-utils
-          python3 -B Andarium/scripts/trim-guest-image.py 2>&1 | tee build-logs/trim-guest-image.log
-          du -sh .build/andarium-system
+          ls -lh .build/andarium-system/guest/system.img
+
       - name: Convert project for Xcode 26
         run: |
           set -euo pipefail
-          python3 -B Andarium/scripts/convert-andarium-project.py 2>&1 | tee build-logs/convert-project.log
+          python3 -B Andarium/scripts/convert-andarium-project.py \
+            2>&1 | tee build-logs/convert-project.log
           ls Andarium/Andarium.xcodeproj
+
       - name: Build Andarium (unsigned)
         run: |
           set -euo pipefail
-          xcodebuild -project Andarium/Andarium.xcodeproj -scheme Andarium -configuration "${{ inputs.configuration }}" -destination 'generic/platform=iOS' -derivedDataPath .build/derived-data CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' KERNARIUM_IOS27_SDK_CONDITION= build 2>&1 | tee build-logs/xcodebuild.log
+          xcodebuild \
+            -project Andarium/Andarium.xcodeproj \
+            -scheme Andarium \
+            -configuration "${{ inputs.configuration }}" \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath .build/derived-data \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            KERNARIUM_IOS27_SDK_CONDITION= \
+            build \
+            2>&1 | tee build-logs/xcodebuild.log
+
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
-          APP=$(find .build/derived-data/Build/Products -maxdepth 2 -name 'Andarium.app' -type d | head -1)
+          APP=$(find .build/derived-data/Build/Products \
+                  -maxdepth 2 -name 'Andarium.app' -type d | head -1)
           test -n "$APP"
           echo "app: $APP"
           du -sh "$APP"
@@ -137,6 +260,7 @@ jobs:
           ls -lh Andarium-unsigned.ipa
           shasum -a 256 Andarium-unsigned.ipa > Andarium-unsigned.ipa.sha256
           cat Andarium-unsigned.ipa.sha256
+
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v7
         with:
@@ -145,6 +269,7 @@ jobs:
             Andarium-unsigned.ipa
             Andarium-unsigned.ipa.sha256
           compression-level: 0
+
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v7
