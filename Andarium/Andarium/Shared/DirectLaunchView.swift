@@ -10,6 +10,7 @@ import SwiftUI
 /// stays one button away for setup and settings.
 struct DirectLaunchView: View {
     @Environment(AppModel.self) private var model
+    @State private var importing = false
 
     var body: some View {
         NavigationStack {
@@ -17,19 +18,25 @@ struct DirectLaunchView: View {
                 if model.guest == nil {
                     // No guest yet: setup lives on the full Home.
                     ContentUnavailableView {
-                        Label("No Android yet", systemImage: "iphone.gen3")
+                        Label("启动安卓", systemImage: "iphone.gen3")
                     } description: {
-                        Text("Set Android up once, then opening goes straight to its apps.")
+                        Text("正在准备安卓，完成后直接安装 APK。")
                     } actions: {
-                        Button("Set up Android") { model.headlessDirectLaunch = false }
+                        ProgressView()
                     }
                 } else if model.androidApps.installed.isEmpty {
                     ContentUnavailableView {
-                        Label("No apps yet", systemImage: "square.grid.2x2")
+                        Label("暂无应用", systemImage: "square.grid.2x2")
                     } description: {
-                        Text("Apps installed in Android appear here. Start Android to install the first one.")
+                        Text("安装 APK 后，应用会出现在这里。")
                     } actions: {
-                        Button("Start Android") { model.start(.normal) }
+                        if case .running = model.phase {
+                            Button("安装 APK") { importing = true }
+                        } else if case .home = model.phase {
+                            Button("启动安卓") { model.start(.normal) }
+                        } else {
+                            ProgressView()
+                        }
                     }
                 } else {
                     List(model.androidApps.installed) { app in
@@ -60,16 +67,28 @@ struct DirectLaunchView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Android Apps")
+            .navigationTitle("安卓应用")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Home", systemImage: "gearshape") {
-                        model.headlessDirectLaunch = false
+                if case .running = model.phase {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("安装 APK", systemImage: "plus") { importing = true }
+                            .accessibilityIdentifier("direct-launch-install")
                     }
-                    .accessibilityIdentifier("direct-launch-home")
                 }
             }
-            .task { model.headlessAutoStartIfNeeded() }
+            .task {
+                if model.guest == nil { model.headlessCreateAndStart() }
+                else { model.headlessAutoStartIfNeeded() }
+            }
+            .documentCopyPicker(isPresented: $importing, types: InstallRefusal.pickerTypes) { result in
+                switch result {
+                case .success(let picked):
+                    guard let url = picked.urls.first else { return }
+                    model.installPicked(url, staged: picked.folder)
+                case .failure(let error):
+                    model.documentPickerFailed(error, title: AppModel.installFailure)
+                }
+            }
         }
     }
 }

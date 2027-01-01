@@ -317,10 +317,23 @@ final class AppModel {
     /// Android's apps and then into one, with no Home and no Android
     /// desktop in between. On unless the `headlessDirectLaunch` default
     /// says otherwise, which restores the upstream Home for comparison.
-    var headlessDirectLaunch =
-        UserDefaults.standard.object(forKey: "headlessDirectLaunch") as? Bool ?? true
+    var headlessDirectLaunch = AppModel.headlessDefault()
     {
         didSet { UserDefaults.standard.set(headlessDirectLaunch, forKey: "headlessDirectLaunch") }
+    }
+    /// The headless form's stored choice, migrated once: builds before
+    /// the fix persisted `false` when the person tapped Set up Android,
+    /// stranding them on the upstream Home; that stored false is not a
+    /// choice to honour, so the first launch of this build restores the
+    /// headless form and records that it did.
+    static func headlessDefault() -> Bool {
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "headlessDirectLaunchMigrated") {
+            defaults.set(true, forKey: "headlessDirectLaunchMigrated")
+            defaults.set(true, forKey: "headlessDirectLaunch")
+            return true
+        }
+        return defaults.object(forKey: "headlessDirectLaunch") as? Bool ?? true
     }
     /// The address-space mode. M1 runs the fewer-addresses tier fixed —
     /// the tier a free signing identity gets — with the standard tier's
@@ -343,6 +356,16 @@ final class AppModel {
     /// headless form; a clean power-off back to the app list does not
     /// start it again unasked.
     var headlessAutoStarted = false
+    /// The full Home shown for this process only (the gear button): going
+    /// there for setup or settings never turns the headless form off, so
+    /// the next launch opens on the app list again. The old behaviour
+    /// persisted `headlessDirectLaunch = false` from the setup button,
+    /// which left every later launch on the upstream Home and desktop.
+    var headlessHomeShown = false
+    /// An Android app has been opened in this run: until then the app
+    /// list covers the guest, so the launcher and the setup wizard are
+    /// never what opening lands on.
+    var headlessAppOpened = false
 
     // App-wide display option, set on the home screen: how densely the guest
     // draws, from one guest pixel to a point to one to each pixel of the
@@ -3672,6 +3695,28 @@ final class AppModel {
         start(.normal)
     }
 
+    /// First launch with no guest: create the default virtual machine and
+    /// start it, without leaving the headless form. Setup is automatic;
+    /// `HeadlessSurface` marks provisioning complete after boot and the
+    /// app list covers the guest until an app opens.
+    func headlessCreateAndStart() {
+        guard guest == nil, busy == nil else { return }
+        headlessAutoStarted = true
+        create(Guest.fresh(on: host))
+        Task { [weak self] in
+            // `create` runs under the busy overlay; start once it lands.
+            for _ in 0..<600 {
+                guard let self else { return }
+                if guest != nil, busy == nil, case .home = phase {
+                    start(.normal)
+                    return
+                }
+                if guest == nil, busy == nil { return }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
     func powerOff() {
         runEnded(RunEnd(result: 0), uptimeSeconds: nil)
     }
@@ -3688,6 +3733,7 @@ final class AppModel {
         runEngine = nil
         runOnJit = nil
         headlessSurfaceApplied = false
+        headlessAppOpened = false
         androidAppsRunEnded()
         abandonOperation()
         // Settings goes with the run's screen and SwiftUI writes nothing back to its flag, which would keep it shut in

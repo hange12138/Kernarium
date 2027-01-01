@@ -31,7 +31,7 @@ public enum HeadlessSurface {
         // The setup wizard never runs: provisioning is the host's, and an
         // unfinished setup is what the app-open path waits on.
         Command(
-            shell: "settings put secure user_setup_complete 1",
+            shell: "settings --user current put secure user_setup_complete 1",
             purpose: "mark setup complete"),
         Command(
             shell: "settings put global device_provisioned 1",
@@ -62,6 +62,33 @@ public enum HeadlessSurface {
         Command(
             shell: "pm disable-user --user 0 com.google.android.setupwizard",
             purpose: "disable the stock setup wizard"),
+        // Stock apps a film app never needs leave the surface too; the
+        // packages stay in the image (removing them is an image change).
+        Command(shell: "pm disable-user --user 0 org.lineageos.trebuchet", purpose: "disable Trebuchet"),
+        Command(shell: "pm disable-user --user 0 com.android.deskclock", purpose: "disable clock"),
+        Command(shell: "pm disable-user --user 0 com.android.calendar", purpose: "disable calendar"),
+        Command(shell: "pm disable-user --user 0 com.android.contacts", purpose: "disable contacts"),
+        Command(shell: "pm disable-user --user 0 com.android.dialer", purpose: "disable dialer"),
+        Command(shell: "pm disable-user --user 0 com.android.messaging", purpose: "disable messaging"),
+        Command(shell: "pm disable-user --user 0 com.android.gallery3d", purpose: "disable gallery"),
+        Command(shell: "pm disable-user --user 0 org.lineageos.eleven", purpose: "disable music"),
+        Command(shell: "pm disable-user --user 0 org.lineageos.jelly", purpose: "disable browser"),
+        Command(shell: "pm disable-user --user 0 org.lineageos.aperture", purpose: "disable camera app"),
+        Command(shell: "pm disable-user --user 0 com.android.camera2", purpose: "disable stock camera"),
+        Command(shell: "pm disable-user --user 0 org.lineageos.recorder", purpose: "disable recorder"),
+        Command(shell: "pm disable-user --user 0 com.android.calculator2", purpose: "disable calculator"),
+        Command(shell: "pm disable-user --user 0 org.lineageos.etar", purpose: "disable Etar calendar"),
+        // Disabling does not stop a wizard or launcher already in front
+        // on the first boot; force-stop them so provisioning ends now.
+        Command(
+            shell: "am force-stop org.lineageos.setupwizard",
+            purpose: "stop the setup wizard"),
+        Command(
+            shell: "am force-stop com.google.android.setupwizard",
+            purpose: "stop the stock setup wizard"),
+        Command(
+            shell: "am force-stop com.android.launcher3",
+            purpose: "stop the launcher"),
     ]
 
     /// Sends every command over `shell`, in order, and returns the purposes

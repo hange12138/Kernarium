@@ -180,16 +180,35 @@ struct RootView: View {
                 case .home:
                     // The headless form opens on Android's apps; the full
                     // Home is the fallback the gear button returns to.
-                    if model.headlessDirectLaunch {
+                    if model.headlessDirectLaunch, !model.headlessHomeShown {
                         DirectLaunchView()
                     } else {
                         HomeView(hints: entry.hints)
                     }
                 case .booting(let kind):
-                    BootView(kind: kind)
-                        .id(kind)
+                    if model.headlessDirectLaunch, kind != .recovery {
+                        // No virtual-machine words: just Android starting.
+                        VStack(spacing: 16) {
+                            ProgressView()
+                            Text("启动安卓…")
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(.systemGroupedBackground))
+                    } else {
+                        BootView(kind: kind)
+                            .id(kind)
+                    }
                 case .running(let mode):
-                    SessionView(mode: mode)
+                    ZStack {
+                        SessionView(mode: mode)
+                        // Headless: the app list covers the guest until an
+                        // app is opened, so neither the launcher nor the
+                        // setup wizard is ever the landing screen.
+                        if model.headlessDirectLaunch, mode == .normal,
+                           !model.headlessAppOpened {
+                            DirectLaunchView()
+                        }
+                    }
                 case .failed:
                     EndView()
                 }
