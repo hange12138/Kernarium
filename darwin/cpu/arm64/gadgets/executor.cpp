@@ -1554,6 +1554,31 @@ using SpaceRegistry = gadget_cache::SpaceRegistry<Space, SpaceKey>;
 
 } // namespace
 
+namespace {
+
+/* Slabs come from the cache's own heap, which a cache that ends gives back
+ * whole. The deleter lives at namespace scope, not nested in ProgramCache:
+ * ProgramCache is a private nested class, so libc++'s
+ * is_default_constructible check for unique_ptr's default constructor,
+ * evaluated in std's context, cannot see a nested deleter's default
+ * constructor and deletes that constructor. The slab type is a template
+ * parameter for the same reason: it is private to ProgramCache. */
+struct ProgramCacheSlabDelete final {
+	ProgramCacheSlabDelete() = default;
+	ProgramCacheSlabDelete(::uml::memory::DomainHeap *owner) noexcept
+		: heap{owner}
+	{}
+	::uml::memory::DomainHeap *heap{};
+	template <typename Slab>
+	void operator()(Slab *slab) const noexcept
+	{
+		slab->~Slab();
+		heap->deallocate(slab, sizeof(Slab), alignof(Slab));
+	}
+};
+
+} // namespace
+
 class GadgetExecutor::ProgramCache final {
 	/* Named by member declarations below and defined with the rest of the
 	 * private state. */
@@ -2290,25 +2315,7 @@ private:
 	struct Slab final {
 		std::array<Slot, slab_slots> slots;
 	};
-	/* Slabs come from the cache's own heap, which a cache that ends gives back
-	 * whole. Public so libc++ can see the deleter is default-constructible
-	 * when it instantiates unique_ptr's default constructor for slabs_. */
-public:
-	struct SlabDelete final {
-		SlabDelete() = default;
-		SlabDelete(::uml::memory::DomainHeap *owner) noexcept
-			: heap{owner}
-		{}
-		::uml::memory::DomainHeap *heap{};
-		void operator()(Slab *slab) const noexcept
-		{
-			slab->~Slab();
-			heap->deallocate(slab, sizeof(Slab), alignof(Slab));
-		}
-	};
-	using SlabPointer = std::unique_ptr<Slab, SlabDelete>;
-
-private:
+	using SlabPointer = std::unique_ptr<Slab, ProgramCacheSlabDelete>;
 
 	struct Location final {
 		std::size_t set;
@@ -2739,7 +2746,8 @@ private:
 		auto &slab = slabs_[location.slab];
 		if (!slab)
 			slab = SlabPointer{new (slab_heap_.allocate(sizeof(Slab),
-				alignof(Slab))) Slab{}, SlabDelete{&slab_heap_}};
+				alignof(Slab))) Slab{},
+				ProgramCacheSlabDelete{&slab_heap_}};
 		auto &replacement = next_replacement_[location.set];
 		std::size_t selected = replacement;
 		for (std::size_t way = 0; way < ways; ++way) {
