@@ -108,47 +108,47 @@ jobs:
           set -euo pipefail
           python3 -B Andarium/scripts/stage-system-image.py 2>&1 | tee build-logs/stage-system-image.log
           du -sh .build/andarium-system
-  - name: Trim guest system image
-          run: |
-            set -euo pipefail
-            brew list erofs-utils >/dev/null 2>&1 || brew install erofs-utils
-            python3 -B Andarium/scripts/trim-guest-image.py 2>&1 | tee build-logs/trim-guest-image.log
-            du -sh .build/andarium-system
-        - name: Convert project for Xcode 26
-          run: |
-            set -euo pipefail
-            python3 -B Andarium/scripts/convert-andarium-project.py 2>&1 | tee build-logs/convert-project.log
-            ls Andarium/Andarium.xcodeproj
-        - name: Build Andarium (unsigned)
-          run: |
-            set -euo pipefail
-            xcodebuild -project Andarium/Andarium.xcodeproj -scheme Andarium -configuration "${{ inputs.configuration }}" -destination 'generic/platform=iOS' -derivedDataPath .build/derived-data CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' KERNARIUM_IOS27_SDK_CONDITION= build 2>&1 | tee build-logs/xcodebuild.log
-        - name: Package unsigned IPA
-          run: |
-            set -euo pipefail
-            APP=$(find .build/derived-data/Build/Products -maxdepth 2 -name 'Andarium.app' -type d | head -1)
-            test -n "$APP"
-            echo "app: $APP"
-            du -sh "$APP"
-            rm -rf Payload Andarium-unsigned.ipa
-            mkdir Payload
-            cp -R "$APP" Payload/
-            ditto -c -k --sequesterRsrc --keepParent Payload Andarium-unsigned.ipa
-            ls -lh Andarium-unsigned.ipa
-            shasum -a 256 Andarium-unsigned.ipa > Andarium-unsigned.ipa.sha256
-            cat Andarium-unsigned.ipa.sha256
-        - name: Upload unsigned IPA artifact
-          uses: actions/upload-artifact@v7
-          with:
-            name: Andarium-unsigned.ipa
-            path: |
-              Andarium-unsigned.ipa
-              Andarium-unsigned.ipa.sha256
-            compression-level: 0
-        - name: Upload build logs
-          if: always()
-          uses: actions/upload-artifact@v7
-          with:
-            name: build-logs
-            path: build-logs/
-            if-no-files-found: ignore
+      - name: Trim guest system image
+        run: |
+          set -euo pipefail
+          brew list erofs-utils >/dev/null 2>&1 || brew install erofs-utils
+          python3 -B Andarium/scripts/trim-guest-image.py 2>&1 | tee build-logs/trim-guest-image.log
+          du -sh .build/andarium-system
+      - name: Convert project for Xcode 26
+        run: |
+          set -euo pipefail
+          python3 -B Andarium/scripts/convert-andarium-project.py 2>&1 | tee build-logs/convert-project.log
+          ls Andarium/Andarium.xcodeproj
+      - name: Build Andarium (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild -project Andarium/Andarium.xcodeproj -scheme Andarium -configuration "${{ inputs.configuration }}" -destination 'generic/platform=iOS' -derivedDataPath .build/derived-data CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' KERNARIUM_IOS27_SDK_CONDITION= build 2>&1 | tee build-logs/xcodebuild.log
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=$(find .build/derived-data/Build/Products -maxdepth 2 -name 'Andarium.app' -type d | head -1)
+          test -n "$APP"
+          echo "app: $APP"
+          du -sh "$APP"
+          rm -rf Payload Andarium-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload Andarium-unsigned.ipa
+          ls -lh Andarium-unsigned.ipa
+          shasum -a 256 Andarium-unsigned.ipa > Andarium-unsigned.ipa.sha256
+          cat Andarium-unsigned.ipa.sha256
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Andarium-unsigned.ipa
+          path: |
+            Andarium-unsigned.ipa
+            Andarium-unsigned.ipa.sha256
+          compression-level: 0
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: build-logs/
+          if-no-files-found: ignore
