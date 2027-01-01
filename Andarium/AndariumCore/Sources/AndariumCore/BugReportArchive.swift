@@ -158,9 +158,16 @@ public enum BugReportArchive {
     private static func dosTimestamp(_ date: Date) -> (UInt16, UInt16) {
         let parts = Calendar(identifier: .gregorian).dateComponents(
             [.year, .month, .day, .hour, .minute, .second], from: date)
-        let year = max(0, (parts.year ?? 1980) - 1980)
-        let time = UInt16((parts.hour ?? 0) << 11 | (parts.minute ?? 0) << 5 | (parts.second ?? 0) / 2)
-        let day = UInt16(year << 9 | (parts.month ?? 1) << 5 | (parts.day ?? 1))
+        let year: Int = max(0, (parts.year ?? 1980) - 1980)
+        let hour: Int = parts.hour ?? 0
+        let minute: Int = parts.minute ?? 0
+        let second: Int = parts.second ?? 0
+        let month: Int = parts.month ?? 1
+        let dayOfMonth: Int = parts.day ?? 1
+        let timeValue: Int = (hour << 11) | (minute << 5) | (second / 2)
+        let dayValue: Int = (year << 9) | (month << 5) | dayOfMonth
+        let time = UInt16(timeValue)
+        let day = UInt16(dayValue)
         return (time, day)
     }
 }
