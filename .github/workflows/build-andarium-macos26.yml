@@ -37,115 +37,8 @@ env:
   AOT_ASSET: 'lineage24-mainline6.18-4k-20261224-los24-r44-aot.tar.gz'
 
 jobs:
-  trim-guest:
-    name: Trim guest system image (ubuntu)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout fork
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      # Neither Homebrew nor Ubuntu 24.04's apt erofs-utils (1.7.1) is
-      # built with zstd, and fsck.erofs needs zstd just to extract the
-      # shipped partitions, so rebuilding with deflate/lz4hc cannot
-      # dodge it (the guest kernel also has no EROFS LZ4: only
-      # LZMA/DEFLATE/ZSTD in kernel/common/config/darwin-uml.fragment).
-      # Build erofs-utils from source with zstd + SELinux instead, so
-      # the trimmed partitions keep the product's zstd,15 parameters.
-      - name: Build erofs-utils from source (zstd + SELinux)
-        run: |
-          set -euo pipefail
-          mkdir -p build-logs
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            autoconf automake libtool pkg-config \
-            libzstd-dev libselinux1-dev liblz4-dev liblzma-dev \
-            uuid-dev zlib1g-dev
-          rm -rf /tmp/erofs-utils
-          git clone --depth 1 --branch v1.9.4 \
-            https://github.com/erofs/erofs-utils.git /tmp/erofs-utils \
-            || git clone --depth 1 \
-              https://github.com/erofs/erofs-utils.git /tmp/erofs-utils
-          cd /tmp/erofs-utils
-          git rev-parse HEAD
-          ./autogen.sh
-          # The zstd switch name varies by release; take whichever
-          # this tree offers (some releases auto-detect libzstd).
-          CONFIGURE_FLAGS=(--with-selinux --enable-lzma)
-          if ./configure --help | grep -q -- '--enable-zstd'; then
-            CONFIGURE_FLAGS+=(--enable-zstd)
-          elif ./configure --help | grep -q -- '--with-libzstd'; then
-            CONFIGURE_FLAGS+=(--with-libzstd)
-          fi
-          echo "configure flags: ${CONFIGURE_FLAGS[*]}"
-          ./configure "${CONFIGURE_FLAGS[@]}" \
-            2>&1 | tee "$GITHUB_WORKSPACE/build-logs/erofs-configure.log"
-          make -j"$(nproc)" \
-            2>&1 | tee "$GITHUB_WORKSPACE/build-logs/erofs-make.log"
-          sudo make install
-          sudo ldconfig
-          hash -r
-          mkfs.erofs --version
-          mkfs.erofs --help 2>&1 | grep -i zstd
-          # Functional probe: zstd round-trip and --file-contexts
-          # (SELinux) must both work before the real image is touched.
-          PROBE=$(mktemp -d)
-          mkdir -p "$PROBE/tree"
-          head -c 1048576 /dev/urandom > "$PROBE/tree/blob"
-          : > "$PROBE/file_contexts"
-          mkfs.erofs -b4096 -zzstd,15 -C16384 \
-            -E ztailpacking,fragments,dedupe \
-            --file-contexts="$PROBE/file_contexts" \
-            "$PROBE/probe.img" "$PROBE/tree"
-          fsck.erofs --extract="$PROBE/out" "$PROBE/probe.img"
-          cmp "$PROBE/tree/blob" "$PROBE/out/blob"
-          echo "erofs-utils zstd + SELinux probe OK"
-      - name: Download guest release and AOT
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p prebuilt/extracted build-logs
-          gh release download "$UPSTREAM_TAG" --repo "$UPSTREAM_REPO" \
-            --pattern "$GUEST_ASSET" --pattern "$AOT_ASSET" --dir prebuilt
-          tar -xzf "prebuilt/$GUEST_ASSET" -C prebuilt/extracted
-          tar -xzf "prebuilt/$AOT_ASSET" -C prebuilt/extracted
-      - name: Install, stage and trim guest image
-        run: |
-          set -euo pipefail
-          python3 -B android/lineage-24/tools/install-release.py \
-            --source "$GITHUB_WORKSPACE/prebuilt/extracted/$GUEST_RELEASE_DIR" \
-            --aot-artifact "$GITHUB_WORKSPACE/prebuilt/extracted/${GUEST_RELEASE_DIR}-aot" \
-            2>&1 | tee build-logs/install-release.log
-          python3 -B Andarium/scripts/stage-system-image.py \
-            2>&1 | tee build-logs/stage-system-image.log
-          du -sh .build/andarium-system
-          sudo python3 -B Andarium/scripts/trim-guest-image.py \
-            2>&1 | tee build-logs/trim-guest-image.log
-          du -sh .build/andarium-system
-          tar -cf andarium-system-trimmed.tar -C .build andarium-system
-          ls -lh andarium-system-trimmed.tar
-      - name: Upload trimmed system image
-        uses: actions/upload-artifact@v7
-        with:
-          name: andarium-system-trimmed
-          path: andarium-system-trimmed.tar
-          compression-level: 0
-          retention-days: 1
-      - name: Upload trim logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: trim-logs
-          path: build-logs/
-          if-no-files-found: ignore
-
   build-andarium:
     name: Build Andarium (unsigned IPA, macos-26)
-    needs: trim-guest
     runs-on: macos-15
     timeout-minutes: 240
     permissions:
@@ -258,15 +151,12 @@ jobs:
             2>&1 | tee build-logs/package-frameworks.log
           ls .build/kernarium-xcframeworks
 
-      - name: Download trimmed guest system image
-        uses: actions/download-artifact@v7
-        with:
-          name: andarium-system-trimmed
-      - name: Unpack trimmed guest system image
+      # Trim is disabled: stage the accepted guest image unchanged.
+      - name: Stage guest system image
         run: |
           set -euo pipefail
-          mkdir -p .build
-          tar -xf andarium-system-trimmed.tar -C .build
+          python3 -B Andarium/scripts/stage-system-image.py \
+            2>&1 | tee build-logs/stage-system-image.log
           du -sh .build/andarium-system
           ls -lh .build/andarium-system/guest/system.img
 
