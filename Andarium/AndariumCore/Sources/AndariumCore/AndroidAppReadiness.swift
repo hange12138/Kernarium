@@ -52,22 +52,34 @@ public enum AndroidAppReadiness {
     /// caller's), another app in front is the normal state of a running
     /// Android: that look is not made, and every other question still is.
     public static func check(
-        shell: any GuestShell, storageReady: () async -> Bool?, homeReached: Bool = false
+        shell: any GuestShell, storageReady: () async -> Bool?, homeReached: Bool = false,
+        headless: Bool = false
     ) async -> State {
         guard let boot = try? await shell.run(bootCompletedCommand, limit: .seconds(5)), boot.exitCode == 0,
               boot.text.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
         else { return .notYet }
         guard await storageReady() == true else { return .notYet }
-        guard let home = try? await shell.run(homeCommand, limit: .seconds(5)), home.exitCode == 0,
-              let homePackage = homePackage(in: home.text)
-        else { return .notYet }
+        // Headless: the launcher is suppressed and the app list covers the
+        // guest, so no HOME activity need resolve or resume — waiting for
+        // one would wait forever on a guest whose HOME was disabled.
+        var homePackage: String?
+        if !headless {
+            guard let home = try? await shell.run(homeCommand, limit: .seconds(5)), home.exitCode == 0,
+                  let resolved = homePackage(in: home.text)
+            else { return .notYet }
+            homePackage = resolved
+        }
         guard let setup = try? await shell.run(setupCommand, limit: .seconds(5)), setup.exitCode == 0 else { return .notYet }
         switch setup.text.trimmingCharacters(in: .whitespacesAndNewlines) {
         case "1": break
-        case "0": return .setupUnfinished
+        // Headless provisioning is the host's (`HeadlessSurface` marks it
+        // complete after boot): an unfinished mark is waited out, not a
+        // refusal the person could answer.
+        case "0": return headless ? .notYet : .setupUnfinished
         default: return .notYet
         }
-        if homeReached { return .ready }
+        if headless || homeReached { return .ready }
+        guard let homePackage else { return .notYet }
         guard let activities = try? await shell.run(resumedCommand, limit: .seconds(10)), activities.exitCode == 0,
               resumed(homePackage, in: activities.text)
         else { return .notYet }

@@ -25,7 +25,7 @@ extension AppModel {
     /// The tool can be asked now, for the list: a normal session, not paused
     /// for space, on a host that offers Add to Home Screen (a Mac or a Vision
     /// Pro has no use for the list, so Android is not asked for it unprompted).
-    var canAskAndroidApps: Bool { hostOffersAddToHomeScreen && canReachAndroidAppsTool }
+    var canAskAndroidApps: Bool { (hostOffersAddToHomeScreen || headlessDirectLaunch) && canReachAndroidAppsTool }
 
     /// The tool can be reached now, whatever the host: a normal session, not paused for space.
     private var canReachAndroidAppsTool: Bool {
@@ -66,7 +66,7 @@ extension AppModel {
               let tool = androidAppsSource?.androidAppsTool
         else {
             // A change announced while the guest is paused for space is listed once it resumes (`listTheChangeOwed`).
-            if afterAChange, hostOffersAddToHomeScreen, !state.unavailable, case .running(.normal) = phase, spacePause != nil {
+            if afterAChange, hostOffersAddToHomeScreen || headlessDirectLaunch, !state.unavailable, case .running(.normal) = phase, spacePause != nil {
                 state.refreshAgain = true
             }
             return false
@@ -146,7 +146,7 @@ extension AppModel {
     /// (`firstDeadline`), however often the task is started again.
     func refreshAndroidAppsAtStart(listNeeded: Bool = false) {
         let state = androidApps
-        guard hostOffersAddToHomeScreen, !state.listed else { return }
+        guard hostOffersAddToHomeScreen || headlessDirectLaunch, !state.listed else { return }
         state.firstOwed = true
         state.firstNeedsList = listNeeded
         if state.firstDeadline == nil { state.firstDeadline = state.now() + state.startDelay }
@@ -264,8 +264,10 @@ extension AppModel {
     /// A request to open `component`, from an App Intent or Try Again. The
     /// name is the one the request knew (the entity's), else the cache's.
     func requestAndroidApp(_ component: AndroidComponent, label: String? = nil) {
-        // The headless form opens back into the app opened last.
-        if headlessDirectLaunch { lastAndroidAppIdentifier = component.identifier; headlessAppOpened = true }
+        // The headless form opens back into the app opened last, and its
+        // list stays up until the open actually lands (`beginOpeningAndroidApp`
+        // sets `headlessAppOpened`): a failed open must not strand the
+        // person on the guest screen with no list and no install button.
         let state = androidApps
         let known = label ?? state.store.catalog()?.app(withID: component.identifier)?.label
             ?? state.store.record(forID: component.identifier)?.label
@@ -373,12 +375,16 @@ extension AppModel {
             let run = session
             let source = androidAppsSource
             // Only the request that began the boot, or arrived during it, waits for Home.
-            let outcome = await source?.awaitAndroidReady(homeReached: state.bootRequest != request) ?? .timedOut
+            let outcome = await source?.awaitAndroidReady(
+                homeReached: headlessDirectLaunch || state.bootRequest != request,
+                headless: headlessDirectLaunch) ?? .timedOut
             guard session === run, !Task.isCancelled, state.open.pending?.request == request else { return }
             switch outcome {
             case .setupUnfinished:
+                if headlessDirectLaunch { headlessAppOpened = false }
                 state.open.setupUnfinished(for: request, now: Date())
             case .timedOut:
+                if headlessDirectLaunch { headlessAppOpened = false }
                 state.open.opened(.failed, for: request, now: Date())
             case .ready:
                 // A host with no Home Screen asks for the list only to open an app by name: each
@@ -409,6 +415,18 @@ extension AppModel {
                 }
                 guard session === run, !Task.isCancelled else { return }
                 state.open.opened(result, for: request, now: Date())
+                if headlessDirectLaunch {
+                    switch result {
+                    case .opened:
+                        headlessAppOpened = true
+                        lastAndroidAppIdentifier = request.component.identifier
+                    case .openedRenamed(let component):
+                        headlessAppOpened = true
+                        lastAndroidAppIdentifier = component.identifier
+                    case .notInAndroid, .failed, .toolMissing:
+                        headlessAppOpened = false
+                    }
+                }
                 switch result {
                 case .notInAndroid:
                     // An app that is gone means the cached list is old.
@@ -443,7 +461,8 @@ extension AppModel {
         if !recovery {
             // The request that began this boot, for an app the cached list does not
             // name, needs the list: the wait for the guest to settle is not kept for it.
-            let needsList = starter.map { startedByRequest && state.store.catalog()?.app(withID: $0.component.identifier) == nil } ?? false
+            let needsList = headlessDirectLaunch
+                || (starter.map { startedByRequest && state.store.catalog()?.app(withID: $0.component.identifier) == nil } ?? false)
             refreshAndroidAppsAtStart(listNeeded: needsList)
         }
     }
@@ -538,5 +557,43 @@ extension AppModel {
     /// run listed is not known of the next.
     func androidAppsRunEnded() {
         androidApps.runEnded()
+    }
+
+    // MARK: Headless list actions
+
+    /// Back to the headless app list from an opened app: the list covers
+    /// the guest again, and is refreshed at once so it never shows only
+    /// the cache an earlier run left.
+    func returnToHeadlessAppList() {
+        headlessAppOpened = false
+        refreshHeadlessAppsIfRunning()
+    }
+
+    /// The headless list is the opening screen, not a cache to read while
+    /// Android is off: whenever it is shown over a running guest, ask
+    /// Android now instead of waiting out the first listing's settle delay.
+    func refreshHeadlessAppsIfRunning() {
+        guard headlessDirectLaunch, case .running(.normal) = phase else { return }
+        Task { await refreshAndroidApps(afterAChange: true) }
+    }
+
+    /// Swipe-to-delete in the headless list: uninstall the package in the
+    /// guest, then list again. Only a running guest can uninstall; the
+    /// package name is validated before it reaches the shell.
+    func uninstallAndroidApp(_ app: AndroidApp) {
+        let package = app.component.packageName
+        guard AndroidComponent.isPackageName(package),
+              case .running(.normal) = phase,
+              let shell = driver?.guestShell ?? guestShellStandIn
+        else { return }
+        Task { [weak self] in
+            let output = try? await shell.run("pm uninstall --user 0 \(package)", limit: .seconds(60))
+            let done = output?.exitCode == 0
+                && (output?.text.contains("Success") ?? false)
+            if !done {
+                print("Andarium headless: uninstall of \(package) failed: \(output?.text ?? "no answer")")
+            }
+            await self?.refreshAndroidApps(afterAChange: true)
+        }
     }
 }

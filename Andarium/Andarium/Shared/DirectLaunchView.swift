@@ -11,6 +11,11 @@ import SwiftUI
 struct DirectLaunchView: View {
     @Environment(AppModel.self) private var model
     @State private var importing = false
+    /// Install asked for before Android was running: the picker opens as
+    /// soon as it is, so the install button can always be shown.
+    @State private var pendingInstall = false
+    /// Delete swiped before Android was running, likewise.
+    @State private var pendingUninstall: AndroidApp?
 
     var body: some View {
         NavigationStack {
@@ -30,16 +35,11 @@ struct DirectLaunchView: View {
                     } description: {
                         Text("安装 APK 后，应用会出现在这里。")
                     } actions: {
-                        if case .running = model.phase {
-                            Button("安装 APK") { importing = true }
-                        } else if case .home = model.phase {
-                            Button("启动安卓") { model.start(.normal) }
-                        } else {
-                            ProgressView()
-                        }
+                        Button("安装 APK") { requestInstall() }
                     }
                 } else {
-                    List(model.androidApps.installed) { app in
+                    List {
+                        ForEach(model.androidApps.installed) { app in
                         Button {
                             model.requestAndroidApp(app.component, label: app.label)
                         } label: {
@@ -62,23 +62,43 @@ struct DirectLaunchView: View {
                             }
                         }
                         .accessibilityIdentifier("direct-launch-\(app.id)")
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button("删除", role: .destructive) { requestUninstall(app) }
+                        }
+                        }
                     }
                     .listSectionSpacing(.compact)
+                    .refreshable { await model.refreshAndroidApps(afterAChange: true) }
                 }
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("安卓应用")
             .toolbar {
-                if case .running = model.phase {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("安装 APK", systemImage: "plus") { importing = true }
-                            .accessibilityIdentifier("direct-launch-install")
-                    }
+                // Always shown: before Android runs it starts Android and
+                // the picker follows, instead of the button being absent
+                // exactly when the list is only the old cache.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("安装 APK", systemImage: "plus") { requestInstall() }
+                        .accessibilityIdentifier("direct-launch-install")
+                }
+            }
+            .onChange(of: model.phase) { _, phase in
+                guard case .running(.normal) = phase else { return }
+                // Running: list what Android has now, not the cache.
+                model.refreshHeadlessAppsIfRunning()
+                if pendingInstall {
+                    pendingInstall = false
+                    importing = true
+                }
+                if let app = pendingUninstall {
+                    pendingUninstall = nil
+                    model.uninstallAndroidApp(app)
                 }
             }
             .task {
                 if model.guest == nil { model.headlessCreateAndStart() }
                 else { model.headlessAutoStartIfNeeded() }
+                model.refreshHeadlessAppsIfRunning()
             }
             .documentCopyPicker(isPresented: $importing, types: InstallRefusal.pickerTypes) { result in
                 switch result {
@@ -89,6 +109,32 @@ struct DirectLaunchView: View {
                     model.documentPickerFailed(error, title: AppModel.installFailure)
                 }
             }
+        }
+    }
+
+    private func requestInstall() {
+        if case .running(.normal) = model.phase {
+            importing = true
+        } else {
+            pendingInstall = true
+            startAndroidIfStopped()
+        }
+    }
+
+    private func requestUninstall(_ app: AndroidApp) {
+        if case .running(.normal) = model.phase {
+            model.uninstallAndroidApp(app)
+        } else {
+            pendingUninstall = app
+            startAndroidIfStopped()
+        }
+    }
+
+    private func startAndroidIfStopped() {
+        if model.guest == nil {
+            model.headlessCreateAndStart()
+        } else if case .home = model.phase {
+            model.start(.normal)
         }
     }
 }

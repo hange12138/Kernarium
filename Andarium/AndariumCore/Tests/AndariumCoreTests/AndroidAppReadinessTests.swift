@@ -74,6 +74,19 @@ struct AndroidAppReadinessTests {
         #expect(await AndroidAppReadiness.check(shell: unknown, storageReady: { true }, homeReached: true) == .notYet)
     }
 
+    @Test func headlessNeedsNoHomeAndWaitsOutTheSetupMark() async {
+        // HOME disabled by surface suppression: no resolve, no resume asked.
+        let noHome = AnswerShell(home: "No activity found", resumed: nil)
+        #expect(await AndroidAppReadiness.check(
+            shell: noHome, storageReady: { true }, headless: true) == .ready)
+        #expect(!noHome.asked.contains(AndroidAppReadiness.homeCommand))
+        #expect(!noHome.asked.contains(AndroidAppReadiness.resumedCommand))
+        // The host marks setup complete after boot: waited out, not refused.
+        let unfinished = AnswerShell(setup: "0")
+        #expect(await AndroidAppReadiness.check(
+            shell: unfinished, storageReady: { true }, headless: true) == .notYet)
+    }
+
     @Test func theSetupIsAskedForTheUserInTheForeground() {
         #expect(AndroidAppReadiness.setupCommand == "settings --user current get secure user_setup_complete")
     }

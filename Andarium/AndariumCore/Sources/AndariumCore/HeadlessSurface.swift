@@ -64,7 +64,11 @@ public enum HeadlessSurface {
             purpose: "disable the stock setup wizard"),
         // Stock apps a film app never needs leave the surface too; the
         // packages stay in the image (removing them is an image change).
-        Command(shell: "pm disable-user --user 0 org.lineageos.trebuchet", purpose: "disable Trebuchet"),
+        // Trebuchet stays enabled as the HOME fallback: other guest paths
+        // still resolve a home activity, and the host's app list covers it,
+        // so it is never the landing screen. Enabling also undoes an
+        // earlier build's disable on guests already provisioned.
+        Command(shell: "pm enable --user 0 org.lineageos.trebuchet", purpose: "keep Trebuchet as HOME fallback"),
         Command(shell: "pm disable-user --user 0 com.android.deskclock", purpose: "disable clock"),
         Command(shell: "pm disable-user --user 0 com.android.calendar", purpose: "disable calendar"),
         Command(shell: "pm disable-user --user 0 com.android.contacts", purpose: "disable contacts"),

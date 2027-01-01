@@ -237,6 +237,29 @@ struct RootView: View {
                            !model.headlessAppOpened {
                             DirectLaunchView()
                         }
+                        // Headless: from an opened app, back to the list
+                        // (which refreshes on return) without leaving
+                        // Android running behind a desktop.
+                        if model.headlessDirectLaunch, mode == .normal,
+                           model.headlessAppOpened {
+                            VStack {
+                                HStack {
+                                    Button {
+                                        model.returnToHeadlessAppList()
+                                    } label: {
+                                        Label("应用列表", systemImage: "square.grid.2x2")
+                                            .font(.footnote.weight(.semibold))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(.ultraThinMaterial, in: Capsule())
+                                    }
+                                    .accessibilityIdentifier("headless-return-to-list")
+                                    Spacer()
+                                }
+                                Spacer()
+                            }
+                            .padding(12)
+                        }
                     }
                 case .failed:
                     EndView()

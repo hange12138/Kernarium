@@ -25,7 +25,7 @@ protocol AndroidAppsSource: AnyObject {
     /// says that the home screen's resume is not waited for: the request
     /// neither began the run's boot nor arrived during it, so another app in
     /// front is the normal state.
-    func awaitAndroidReady(homeReached: Bool) async -> AndroidAppReadiness.Outcome
+    func awaitAndroidReady(homeReached: Bool, headless: Bool) async -> AndroidAppReadiness.Outcome
 }
 
 /// The guest is asked for one listing at a time: the run's refresh, the

@@ -159,11 +159,11 @@ final class ScriptedAndroidApps: AndroidAppsSource {
 
     var androidAppsTool: (any AndroidAppsTool)? { tool }
 
-    func awaitAndroidReady(homeReached: Bool) async -> AndroidAppReadiness.Outcome {
+    func awaitAndroidReady(homeReached: Bool, headless: Bool) async -> AndroidAppReadiness.Outcome {
         readinessAsked += 1
         homeReachedAsked.append(homeReached)
         try? await Task.sleep(for: readyDelay)
-        if requiresHomeResumed, !homeReached, !homeInFront { return .timedOut }
+        if requiresHomeResumed, !headless, !homeReached, !homeInFront { return .timedOut }
         return readiness
     }
 
