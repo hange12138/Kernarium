@@ -62,12 +62,12 @@ public enum AndroidAppReadiness {
         // Headless: the launcher is suppressed and the app list covers the
         // guest, so no HOME activity need resolve or resume — waiting for
         // one would wait forever on a guest whose HOME was disabled.
-        var homePackage: String?
+        var resolvedHomePackage: String?
         if !headless {
             guard let home = try? await shell.run(homeCommand, limit: .seconds(5)), home.exitCode == 0,
                   let resolved = homePackage(in: home.text)
             else { return .notYet }
-            homePackage = resolved
+            resolvedHomePackage = resolved
         }
         guard let setup = try? await shell.run(setupCommand, limit: .seconds(5)), setup.exitCode == 0 else { return .notYet }
         switch setup.text.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -79,9 +79,9 @@ public enum AndroidAppReadiness {
         default: return .notYet
         }
         if headless || homeReached { return .ready }
-        guard let homePackage else { return .notYet }
+        guard let resolvedHomePackage else { return .notYet }
         guard let activities = try? await shell.run(resumedCommand, limit: .seconds(10)), activities.exitCode == 0,
-              resumed(homePackage, in: activities.text)
+              resumed(resolvedHomePackage, in: activities.text)
         else { return .notYet }
         return .ready
     }
