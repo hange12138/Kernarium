@@ -2291,10 +2291,12 @@ private:
 		std::array<Slot, slab_slots> slots;
 	};
 	/* Slabs come from the cache's own heap, which a cache that ends gives back
-	 * whole. */
+	 * whole. Public so libc++ can see the deleter is default-constructible
+	 * when it instantiates unique_ptr's default constructor for slabs_. */
+public:
 	struct SlabDelete final {
 		SlabDelete() = default;
-		explicit SlabDelete(::uml::memory::DomainHeap *owner) noexcept
+		SlabDelete(::uml::memory::DomainHeap *owner) noexcept
 			: heap{owner}
 		{}
 		::uml::memory::DomainHeap *heap{};
@@ -2305,6 +2307,8 @@ private:
 		}
 	};
 	using SlabPointer = std::unique_ptr<Slab, SlabDelete>;
+
+private:
 
 	struct Location final {
 		std::size_t set;
