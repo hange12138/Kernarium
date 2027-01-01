@@ -190,8 +190,9 @@ def main() -> int:
     probe = subprocess.run(["mkfs.erofs", "--help"], capture_output=True, text=True)
     if "zstd" not in (probe.stdout + probe.stderr):
         fail("mkfs.erofs lacks zstd support; this image is zstd EROFS. "
-             "Run trim on Linux (ubuntu apt erofs-utils: zstd + SELinux); "
-             "Homebrew erofs-utils has neither")
+             "Neither Homebrew nor Ubuntu apt erofs-utils ships zstd; "
+             "build erofs-utils from source with zstd + SELinux "
+             "(see the trim-guest job in build-andarium-macos26.yml)")
 
     staged = arguments.staged.resolve()
     disk = staged / "guest/system.img"
