@@ -184,9 +184,14 @@ def main() -> int:
     for tool in ("fsck.erofs", "mkfs.erofs"):
         if shutil.which(tool) is None:
             fail(f"{tool} not found; install erofs-utils (with zstd) first")
+    version = subprocess.run(["mkfs.erofs", "--version"],
+                             capture_output=True, text=True)
+    print("mkfs.erofs:", (version.stdout + version.stderr).strip())
     probe = subprocess.run(["mkfs.erofs", "--help"], capture_output=True, text=True)
     if "zstd" not in (probe.stdout + probe.stderr):
-        fail("mkfs.erofs lacks zstd support; this image is zstd EROFS")
+        fail("mkfs.erofs lacks zstd support; this image is zstd EROFS. "
+             "Run trim on Linux (ubuntu apt erofs-utils: zstd + SELinux); "
+             "Homebrew erofs-utils has neither")
 
     staged = arguments.staged.resolve()
     disk = staged / "guest/system.img"
