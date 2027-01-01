@@ -85,6 +85,18 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+def remove_tree(path: Path) -> None:
+    """Delete an extracted path; fsck.erofs ran under sudo, so the tree may
+    be root-owned and a plain rmtree/unlink would be refused."""
+    try:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    except PermissionError:
+        run(["sudo", "rm", "-rf", str(path)])
+
+
 def prune_tree(tree: Path, aggressive: bool, dry_run: bool) -> int:
     """Delete denylisted apps/fonts/media below an extracted partition."""
     removed = 0
@@ -99,7 +111,7 @@ def prune_tree(tree: Path, aggressive: bool, dry_run: bool) -> int:
                 print(f"  remove {base}/{child.name} ({size / 1e6:.1f} MB)")
                 removed += size
                 if not dry_run:
-                    shutil.rmtree(child)
+                    remove_tree(child)
     fonts = tree / "fonts"
     if fonts.is_dir():
         for child in sorted(fonts.iterdir()):
@@ -107,7 +119,7 @@ def prune_tree(tree: Path, aggressive: bool, dry_run: bool) -> int:
                 print(f"  remove fonts/{child.name} ({child.stat().st_size / 1e6:.1f} MB)")
                 removed += child.stat().st_size
                 if not dry_run:
-                    child.unlink()
+                    remove_tree(child)
     for relative in ("media/audio/ringtones", "media/audio/notifications",
                      "media/audio/alarms", "media/wallpapers"):
         directory = tree / relative
@@ -116,7 +128,7 @@ def prune_tree(tree: Path, aggressive: bool, dry_run: bool) -> int:
             print(f"  remove {relative} ({size / 1e6:.1f} MB)")
             removed += size
             if not dry_run:
-                shutil.rmtree(directory)
+                remove_tree(directory)
     return removed
 
 
@@ -179,8 +191,11 @@ def main() -> int:
     staged = arguments.staged.resolve()
     disk = staged / "guest/system.img"
     layout_path = staged / "guest/partition-layout.json"
+    print(f"trim staged={staged} disk={disk} layout={layout_path}", flush=True)
     if not disk.is_file() or not layout_path.is_file():
-        fail(f"staged system image not found under {staged}")
+        fail(f"staged system image not found under {staged}; "
+             "trim must run after stage-system-image.py "
+             f"(expected {disk}), not on the built .app bundle")
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
     partitions = {p["name"]: p for p in layout["system_disk"]["partitions"]}
 
@@ -205,8 +220,12 @@ def main() -> int:
             command += ["--image", f"{name}={image}"]
         run(command)
         before = disk.stat().st_size
-        shutil.copyfile(output / "system.img", disk)
-        shutil.copyfile(output / "partition-layout.json", layout_path)
+        disk.parent.mkdir(parents=True, exist_ok=True)
+        for source, target in ((output / "system.img", disk),
+                               (output / "partition-layout.json", layout_path)):
+            temporary = target.with_name(f".{target.name}.trim-tmp")
+            shutil.copyfile(source, temporary)
+            os.replace(temporary, target)
         print(f"system.img: {before / 1e6:.1f} -> {disk.stat().st_size / 1e6:.1f} MB")
 
     manifest_path = staged / "release-manifest.json"
