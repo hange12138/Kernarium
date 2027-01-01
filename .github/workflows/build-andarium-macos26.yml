@@ -108,6 +108,12 @@ jobs:
           set -euo pipefail
           python3 -B Andarium/scripts/stage-system-image.py 2>&1 | tee build-logs/stage-system-image.log
           du -sh .build/andarium-system
+- name: Trim guest system image
+        run: |
+          set -euo pipefail
+          brew list erofs-utils >/dev/null 2>&1 || brew install erofs-utils
+          python3 -B Andarium/scripts/trim-guest-image.py 2>&1 | tee build-logs/trim-guest-image.log
+          du -sh .build/andarium-system
       - name: Convert project for Xcode 26
         run: |
           set -euo pipefail
