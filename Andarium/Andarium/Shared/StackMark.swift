@@ -124,12 +124,13 @@ private struct StackGeometry: Sendable {
         var points: [CGPoint] = []
         for (x, y, start) in [(inset, inset, 0.0), (-inset, inset, 90.0), (-inset, -inset, 180.0), (inset, -inset, 270.0)] {
             for step in 0...12 {
-                let angle = (start + 7.5 * Double(step)) * .pi / 180
+                let angle: Double = (start + 7.5 * Double(step)) * .pi / 180
                 points.append(CGPoint(x: x + radius * cos(angle), y: y + radius * sin(angle)))
             }
         }
-        let turn = degrees * .pi / 180
-        return points.map { CGPoint(x: $0.x * cos(turn) - $0.y * sin(turn), y: $0.x * sin(turn) + $0.y * cos(turn)) }
+        let turn: Double = degrees * .pi / 180
+        let cosine = CGFloat(cos(turn)), sine = CGFloat(sin(turn))
+        return points.map { CGPoint(x: $0.x * cosine - $0.y * sine, y: $0.x * sine + $0.y * cosine) }
     }
 
     private static func project(_ point: CGPoint, height: Double) -> CGPoint {

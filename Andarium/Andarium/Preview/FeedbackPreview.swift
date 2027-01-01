@@ -417,7 +417,7 @@ private struct PhotoScene: View {
                 path.move(to: CGPoint(x: 0, y: size.height))
                 for step in 0...24 {
                     let x = size.width * CGFloat(step) / 24
-                    let y = size.height * (top + 0.06 * sin(Double(step) / 3.6 + phase))
+                    let y = size.height * (top + 0.06 * CGFloat(sin(Double(step) / 3.6 + Double(phase))))
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
                 path.addLine(to: CGPoint(x: size.width, y: size.height))
